@@ -51,11 +51,26 @@ const anahtar=s=>norm(s).replace(/\s/g,'');
 const resmi=s=>{const l=LISTE[$('ilce').value]||[],k=anahtar(s);return l.find(m=>anahtar(m)==k)||l.find(m=>anahtar(m)==k+'köyü')||s};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`);
 async function overpass(q){
-  for(const u of ['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter']){
-    try{const r=await fetch(u,{method:'POST',body:new URLSearchParams({data:'[out:json][timeout:60];'+q})});
-      if(r.ok)return (await r.json()).elements}catch(e){}
+  const anahtarQ='v1:'+q;
+  try{const c=JSON.parse(localStorage.getItem(anahtarQ));if(c&&Date.now()-c.t<7*864e5)return c.d}catch(e){}
+  const hata=[],sunucu=['https://overpass-api.de/api/interpreter','https://overpass.private.coffee/api/interpreter','https://overpass.kumi.systems/api/interpreter'];
+  for(let tur=0;tur<2;tur++){
+    for(const u of sunucu){
+      const ad=new URL(u).hostname;msg(`Veri isteniyor: ${ad}…`);
+      const c=new AbortController(),z=setTimeout(()=>c.abort(),45000);
+      try{
+        const r=await fetch(u+'?data='+encodeURIComponent('[out:json][timeout:40];'+q),{signal:c.signal});
+        if(!r.ok){hata.push(ad+' '+r.status);continue}
+        const j=await r.json();
+        if(j.remark){hata.push(ad+' zaman aşımı');continue}
+        try{localStorage.setItem(anahtarQ,JSON.stringify({t:Date.now(),d:j.elements}))}catch(e){}
+        return j.elements;
+      }catch(e){hata.push(ad+(e.name=='AbortError'?' süre doldu':' bağlanılamadı'))}
+      finally{clearTimeout(z)}
+    }
+    await new Promise(t=>setTimeout(t,5000));
   }
-  throw new Error('İşletme sunucusu yanıt vermedi');
+  throw new Error(hata.slice(-3).join(', '));
 }
 function items(){
   const i=$('ilce').value,m=$('mah').value;
