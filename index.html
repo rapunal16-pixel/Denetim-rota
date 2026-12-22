@@ -1,6 +1,9 @@
 <!doctype html>
 <html lang="tr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0b7a75">
+<link rel="apple-touch-icon" href="icon-192.png">
 <title>Düzce Denetim Rotası</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -15,7 +18,7 @@ select,button,.file{font:inherit;padding:8px;border:1px solid var(--line);border
 #list{flex:1;overflow:auto;background:var(--card);border-radius:6px;min-height:80px}
 #list label{display:block;padding:8px;border-bottom:1px solid var(--line)}
 small{opacity:.7}#msg{font-size:13px}
-@media(max-width:700px){body{flex-direction:column}aside{width:100%;height:58%;border-right:0;border-bottom:4px solid var(--acc)}}
+@media(max-width:700px){body{flex-direction:column;height:100dvh}#map{order:-1;flex:none;height:45dvh}aside{width:100%;flex:1;min-height:0;overflow:auto;border-right:0;border-top:4px solid var(--acc)}aside>*{flex-shrink:0}#list{flex:none;max-height:35dvh}}
 </style></head><body>
 <aside>
 <h1>Düzce Denetim Rotası</h1>
