@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Düzce Denetim Rotası</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root{--ink:#14323b;--bg:#f3f6f5;--card:#fff;--acc:#0b7a75;--line:#cfdcda}
+*{box-sizing:border-box}body{margin:0;display:flex;height:100vh;font:15px system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+aside{width:340px;display:flex;flex-direction:column;gap:8px;padding:12px;border-right:4px solid var(--acc);overflow:hidden}
+#map{flex:1}h1{font-size:19px;margin:0}
+select,button,.file{font:inherit;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:inherit;cursor:pointer}
+.row{display:flex;gap:6px}.row>*{flex:1}
+.on,#go{background:var(--acc);color:#fff}
+#list{flex:1;overflow:auto;background:var(--card);border-radius:6px;min-height:80px}
+#list label{display:block;padding:8px;border-bottom:1px solid var(--line)}
+small{opacity:.7}#msg{font-size:13px}
+@media(max-width:700px){body{flex-direction:column}aside{width:100%;height:58%;border-right:0;border-bottom:4px solid var(--acc)}}
+</style></head><body>
+<aside>
+<h1>Düzce Denetim Rotası</h1>
+<select id="ilce" aria-label="İlçe"><option value="">İlçe seçin</option></select>
+<select id="mah" aria-label="Mahalle"><option value="">Tüm mahalleler</option></select>
+<div class="row" id="tabs"></div>
+<div class="row"><button id="all">Tümünü seç</button><button id="gps">Konumumu al</button></div>
+<div id="list"></div>
+<div id="msg">İlçe seçin. Başlangıç noktası için haritaya da dokunabilirsiniz.</div>
+<button id="go">Rota oluştur</button>
+<div id="nav"></div>
+<label class="file">Kendi listemi yükle (CSV)<input type="file" id="csv" accept=".csv" hidden></label>
+</aside>
+<div id="map"></div>
+<script>
+const $=id=>document.getElementById(id), msg=t=>$('msg').textContent=t;
+const ILCE=['Merkez','Akçakoca','Cumayeri','Çilimli','Gölyaka','Gümüşova','Kaynaşlı','Yığılca'];
+const CAT={market:'Market',cafe:'Kafe',restaurant:'Restoran'};
+const map=L.map('map').setView([40.84,31.16],10);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap, © CARTO'}).addTo(map);
+const pins=L.layerGroup().addTo(map), route=L.layerGroup().addTo(map);
+let border, start, startPin, cat='market', osm=[], own=[], sel=new Set(), sinirlar, istek=0;
+try{own=JSON.parse(localStorage.getItem('liste'))||[]}catch(e){}
+ILCE.forEach(i=>$('ilce').add(new Option(i,i)));
+const norm=s=>(s||'').toLocaleLowerCase('tr').trim();
+const esc=s=>String(s).replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`);
+async function overpass(q){
+  const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:new URLSearchParams({data:'[out:json][timeout:60];'+q})});
+  if(!r.ok)throw 0; return (await r.json()).elements;
+}
+function items(){
+  const i=$('ilce').value,m=$('mah').value;
+  return [...own.filter(x=>norm(x.ilce)==norm(i)),...osm].filter(x=>x.cat==cat&&(!m||x.mah==m));
+}
+function draw(){
+  pins.clearLayers();route.clearLayers();$('nav').innerHTML='';
+  const l=items();
+  $('list').innerHTML=l.map(x=>`<label><input type="checkbox" value="${esc(x.id)}" ${sel.has(x.id)?'checked':''}> ${esc(x.ad)}<br><small>${esc(x.mah||'Mahalle bilgisi yok')}</small></label>`).join('')||'<label>Bu seçimde kayıt yok. CSV ile ekleyebilirsiniz.</label>';
+  l.forEach(x=>L.circleMarker([x.lat,x.lon],{radius:6,color:'#0b7a75'}).bindPopup(esc(x.ad)).addTo(pins));
+}
+function mahalleler(){
+  const s=[...new Set(own.filter(x=>norm(x.ilce)==norm($('ilce').value)).map(x=>x.mah).filter(Boolean))].sort();
+  $('mah').length=1;s.forEach(m=>$('mah').add(new Option(m,m)));
+}
+$('ilce').onchange=async()=>{
+  const ad=$('ilce').value,no=++istek;osm=[];sel.clear();mahalleler();draw();
+  if(border)border.remove(); if(!ad)return;
+  msg('Harita ve işletmeler yükleniyor…');
+  try{
+    sinirlar=sinirlar||await overpass('area["name"="Düzce"]["admin_level"="4"]->.p;rel(area.p)["admin_level"="6"];out geom;');
+    const diger=ILCE.slice(1).map(norm);
+    const rel=sinirlar.find(r=>{const n=norm(r.tags.name);return ad=='Merkez'?!diger.some(d=>n.includes(d)):n.includes(norm(ad))});
+    if(!rel)throw 0;
+    const d=await overpass(`area(${3600000000+rel.id})->.a;(nwr(area.a)["shop"~"^(supermarket|convenience|grocery)$"];nwr(area.a)["amenity"~"^(cafe|restaurant|fast_food)$"];);out center;`);
+    if(no!=istek)return;
+    border=L.polyline(rel.members.filter(m=>m.geometry).map(m=>m.geometry.map(p=>[p.lat,p.lon])),{color:'#14323b',weight:2}).addTo(map);
+    map.fitBounds(border.getBounds());
+    osm=d.map(e=>{const t=e.tags,p=e.center||e;return{id:'o'+e.id,ad:t.name||'İsimsiz işletme',mah:t['addr:neighbourhood']||t['addr:suburb']||'',lat:p.lat,lon:p.lon,cat:t.shop?'market':t.amenity=='cafe'?'cafe':'restaurant'}});
+    draw();msg(`${osm.length} işletme bulundu. Liste eksik olabilir.`);
+  }catch(e){if(no==istek)msg('Veri alınamadı. İnternetinizi kontrol edip ilçeyi yeniden seçin.')}
+};
+$('mah').onchange=()=>{sel.clear();draw()};
+for(const k in CAT){const b=document.createElement('button');b.textContent=CAT[k];b.className=k==cat?'on':'';
+  b.onclick=()=>{cat=k;[...$('tabs').children].forEach(c=>c.className=c==b?'on':'');draw()};$('tabs').append(b)}
+$('list').onchange=e=>{e.target.checked?sel.add(e.target.value):sel.delete(e.target.value)};
+$('all').onclick=()=>{items().forEach(x=>sel.add(x.id));draw()};
+function setStart(lat,lon){start={lat,lon};if(startPin)startPin.remove();startPin=L.marker([lat,lon]).bindTooltip('Başlangıç').addTo(map);msg('Başlangıç noktası ayarlandı.')}
+map.on('click',e=>setStart(e.latlng.lat,e.latlng.lng));
+$('gps').onclick=()=>navigator.geolocation.getCurrentPosition(p=>{setStart(p.coords.latitude,p.coords.longitude);map.setView([start.lat,start.lon],14)},()=>msg('Konum alınamadı. Haritaya dokunarak başlangıç seçin.'));
+const dist=(a,b)=>map.distance([a.lat,a.lon],[b.lat,b.lon]);
+function sirala(pts){
+  const kalan=[...pts],r=[start];
+  while(kalan.length){const s=r[r.length-1];let j=0;kalan.forEach((p,i)=>{if(dist(s,p)<dist(s,kalan[j]))j=i});r.push(kalan.splice(j,1)[0])}
+  for(let iyi=true;iyi;){iyi=false;
+    for(let i=1;i<r.length-1;i++)for(let k=i+1;k<r.length;k++){
+      const a=r[i-1],b=r[i],c=r[k],d=r[k+1];
+      if(dist(a,c)+(d?dist(b,d):0)<dist(a,b)+(d?dist(c,d):0)-1){r.splice(i,k-i+1,...r.slice(i,k+1).reverse());iyi=true}
+    }}
+  return r;
+}
+$('go').onclick=async()=>{
+  const s=items().filter(x=>sel.has(x.id));
+  if(!start)return msg('Önce konumunuzu alın veya haritaya dokunun.');
+  if(!s.length||s.length>50)return msg('1 ile 50 arasında işletme seçin.');
+  draw();const r=sirala(s);
+  r.slice(1).forEach((p,i)=>L.marker([p.lat,p.lon]).bindTooltip(String(i+1),{permanent:true}).addTo(route));
+  let line=r.map(p=>[p.lat,p.lon]),bilgi='Yol bilgisi alınamadı, düz çizgi gösteriliyor.';
+  try{const j=await(await fetch(`https://router.project-osrm.org/route/v1/driving/${r.map(p=>p.lon+','+p.lat).join(';')}?overview=full&geometries=geojson`)).json();
+    const y=j.routes[0];line=y.geometry.coordinates.map(c=>[c[1],c[0]]);
+    bilgi=`${s.length} durak, ${(y.distance/1000).toFixed(1)} km, yaklaşık ${Math.round(y.duration/60)} dk sürüş.`}catch(e){}
+  map.fitBounds(L.polyline(line,{color:'#d1242f',weight:4}).addTo(route).getBounds());msg(bilgi);
+  const c=p=>p.lat+','+p.lon;let h='';
+  for(let i=0;i<r.length-1;i+=4){const d=r.slice(i,i+5);
+    h+=`<a target="_blank" href="https://www.google.com/maps/dir/?api=1&origin=${c(d[0])}&destination=${c(d[d.length-1])}&waypoints=${d.slice(1,-1).map(c).join('%7C')}">Navigasyon ${i/4+1}</a> `}
+  $('nav').innerHTML=h;
+};
+$('csv').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  const buf=await f.arrayBuffer();let t;
+  try{t=new TextDecoder('utf-8',{fatal:true}).decode(buf)}catch(x){t=new TextDecoder('windows-1254').decode(buf)}
+  own=t.split(/\r?\n/).map((s,n)=>{const a=s.split(';').map(v=>v.trim()),k=norm(a[3]);
+    return{id:'c'+n,ilce:a[0],mah:a[1],ad:a[2],cat:k=='market'?'market':k=='kafe'||k=='cafe'?'cafe':k=='restoran'?'restaurant':'',lat:parseFloat((a[4]||'').replace(',','.')),lon:parseFloat((a[5]||'').replace(',','.'))}})
+    .filter(x=>x.cat&&isFinite(x.lat)&&isFinite(x.lon));
+  try{localStorage.setItem('liste',JSON.stringify(own))}catch(x){}
+  sel.clear();mahalleler();draw();msg(`${own.length} kayıt yüklendi.`);e.target.value='';
+};
+</script></body></html>
