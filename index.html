@@ -37,7 +37,8 @@ const CAT={market:'Market',cafe:'Kafe',restaurant:'Restoran'};
 const map=L.map('map').setView([40.84,31.16],10);
 L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap, © CARTO'}).addTo(map);
 const pins=L.layerGroup().addTo(map), route=L.layerGroup().addTo(map);
-let border, start, startPin, cat='market', osm=[], own=[], sel=new Set(), sinirlar, istek=0;
+let border, start, startPin, cat='market', osm=[], own=[], sel=new Set(), sinirlar, istek=0, yer=[];
+const kisa=s=>String(s||'').replace(/\s+(mahallesi|mahalle|mah\.?|mh\.?)$/i,'').trim();
 try{own=JSON.parse(localStorage.getItem('liste'))||[]}catch(e){}
 ILCE.forEach(i=>$('ilce').add(new Option(i,i)));
 const norm=s=>(s||'').toLocaleLowerCase('tr').trim();
@@ -57,11 +58,11 @@ function draw(){
   l.forEach(x=>L.circleMarker([x.lat,x.lon],{radius:6,color:'#0b7a75'}).bindPopup(esc(x.ad)).addTo(pins));
 }
 function mahalleler(){
-  const s=[...new Set(own.filter(x=>norm(x.ilce)==norm($('ilce').value)).map(x=>x.mah).filter(Boolean))].sort();
+  const s=[...new Set([...yer.map(y=>y.ad),...own.filter(x=>norm(x.ilce)==norm($('ilce').value)).map(x=>x.mah)].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'tr'));
   $('mah').length=1;s.forEach(m=>$('mah').add(new Option(m,m)));
 }
 $('ilce').onchange=async()=>{
-  const ad=$('ilce').value,no=++istek;osm=[];sel.clear();mahalleler();draw();
+  const ad=$('ilce').value,no=++istek;osm=[];yer=[];sel.clear();mahalleler();draw();
   if(border)border.remove(); if(!ad)return;
   msg('Harita ve işletmeler yükleniyor…');
   try{
@@ -69,12 +70,14 @@ $('ilce').onchange=async()=>{
     const diger=ILCE.slice(1).map(norm);
     const rel=sinirlar.find(r=>{const n=norm(r.tags.name);return ad=='Merkez'?!diger.some(d=>n.includes(d)):n.includes(norm(ad))});
     if(!rel)throw 0;
-    const d=await overpass(`area(${3600000000+rel.id})->.a;(nwr(area.a)["shop"~"^(supermarket|convenience|grocery)$"];nwr(area.a)["amenity"~"^(cafe|restaurant|fast_food)$"];);out center;`);
+    const d=await overpass(`area(${3600000000+rel.id})->.a;(nwr(area.a)["shop"~"^(supermarket|convenience|grocery)$"];nwr(area.a)["amenity"~"^(cafe|restaurant|fast_food)$"];node(area.a)["place"~"^(neighbourhood|suburb|quarter|village)$"]["name"];);out center;`);
     if(no!=istek)return;
     border=L.polyline(rel.members.filter(m=>m.geometry).map(m=>m.geometry.map(p=>[p.lat,p.lon])),{color:'#14323b',weight:2}).addTo(map);
     map.fitBounds(border.getBounds());
-    osm=d.map(e=>{const t=e.tags,p=e.center||e;return{id:'o'+e.id,ad:t.name||'İsimsiz işletme',mah:t['addr:neighbourhood']||t['addr:suburb']||'',lat:p.lat,lon:p.lon,cat:t.shop?'market':t.amenity=='cafe'?'cafe':'restaurant'}});
-    draw();msg(`${osm.length} işletme bulundu. Liste eksik olabilir.`);
+    yer=d.filter(e=>e.tags.place).map(e=>({ad:kisa(e.tags.name),lat:e.lat,lon:e.lon}));
+    const yakin=p=>yer.length?yer.reduce((a,b)=>dist(p,b)<dist(p,a)?b:a).ad:'';
+    osm=d.filter(e=>!e.tags.place).map(e=>{const t=e.tags,p=e.center||e;return{id:'o'+e.id,ad:t.name||'İsimsiz işletme',mah:kisa(t['addr:neighbourhood']||t['addr:suburb'])||yakin(p),lat:p.lat,lon:p.lon,cat:t.shop?'market':t.amenity=='cafe'?'cafe':'restaurant'}});
+    mahalleler();draw();msg(`${yer.length} mahalle/köy, ${osm.length} işletme bulundu. Listeler eksik olabilir.`);
   }catch(e){if(no==istek)msg('Veri alınamadı. İnternetinizi kontrol edip ilçeyi yeniden seçin.')}
 };
 $('mah').onchange=()=>{sel.clear();draw()};
@@ -117,7 +120,7 @@ $('csv').onchange=async e=>{
   const buf=await f.arrayBuffer();let t;
   try{t=new TextDecoder('utf-8',{fatal:true}).decode(buf)}catch(x){t=new TextDecoder('windows-1254').decode(buf)}
   own=t.split(/\r?\n/).map((s,n)=>{const a=s.split(';').map(v=>v.trim()),k=norm(a[3]);
-    return{id:'c'+n,ilce:a[0],mah:a[1],ad:a[2],cat:k=='market'?'market':k=='kafe'||k=='cafe'?'cafe':k=='restoran'?'restaurant':'',lat:parseFloat((a[4]||'').replace(',','.')),lon:parseFloat((a[5]||'').replace(',','.'))}})
+    return{id:'c'+n,ilce:a[0],mah:kisa(a[1]),ad:a[2],cat:k=='market'?'market':k=='kafe'||k=='cafe'?'cafe':k=='restoran'?'restaurant':'',lat:parseFloat((a[4]||'').replace(',','.')),lon:parseFloat((a[5]||'').replace(',','.'))}})
     .filter(x=>x.cat&&isFinite(x.lat)&&isFinite(x.lon));
   try{localStorage.setItem('liste',JSON.stringify(own))}catch(x){}
   sel.clear();mahalleler();draw();msg(`${own.length} kayıt yüklendi.`);e.target.value='';
